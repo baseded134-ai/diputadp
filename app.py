@@ -170,9 +170,9 @@ if maestro is None:
 # ---------------------------------------------------------------------------
 # ENCABEZADO
 # ---------------------------------------------------------------------------
-st.title("EVOLUCIÓN DE LOS PROCESOS ELECTORALES - DIPUTADOS 2014 - 2019")
-st.caption("Resultados de Diputados Proclamados — incluye también el proceso 2024. "
-           "Fuente: Tribunal Electoral de Panamá (Cuadro 06, versión desbloqueada).")
+st.title("EVOLUCIÓN DE LOS PROCESOS ELECTORALES - DIPUTADOS 2014 - 2019 - 2024")
+st.caption("Resultados de Diputados Proclamados"
+           " Fuente: Tribunal Electoral de Panamá")
 
 # ---------------------------------------------------------------------------
 # SIDEBAR — FILTROS GLOBALES
@@ -202,9 +202,9 @@ if not anios_sel or not tipos_sel:
 df = maestro[(maestro["Año"].isin(anios_sel)) & (maestro["Tipo_Circuito"].isin(tipos_sel))].copy()
 df_circ = nivel_circuito(df)   # versión "una fila por circuito"
 
-st.sidebar.markdown("---")
-st.sidebar.metric("Registros (diputados) filtrados", f"{len(df):,}")
-st.sidebar.caption("Cada fila = un diputado proclamado.")
+##st.sidebar.markdown("---")
+##st.sidebar.metric("Registros (diputados) filtrados", f"{len(df):,}")
+##st.sidebar.caption("Cada fila = un diputado proclamado.")
 
 # ---------------------------------------------------------------------------
 # PESTAÑAS
@@ -216,47 +216,130 @@ tab1, tab2, tab3 = st.tabs([
 ])
 
 # ===========================================================================
-# TAB 1 — MÉTRICAS GLOBALES Y PARTICIPACIÓN
+# TAB 1 — MÉTRICAS GLOBALES Y PARTICIPACIÓN (MODIFICADO: BARRAS + GLOBAL)
 # ===========================================================================
 with tab1:
-    st.subheader("Indicadores clave (años seleccionados)")
+    st.subheader("Indicadores clave por año electoral")
 
-    # Votos válidos: se suman a nivel de circuito (no por candidato, para no duplicar)
-    total_validos = int(df_circ["Votos_Validos"].sum())
-    # Participación promedio: media de la participación por circuito
-    part_prom = df_circ["Participacion"].mean()
-    # Curules: cada fila es un diputado proclamado
-    total_curules = len(df)
+    # 1. Ajuste del cálculo de curules constitucionales fijas de Panamá
+    total_curules_fijas = 71
+    
+    # 2. Desglose de Votos Válidos, Emitidos y Padrón por cada Año seleccionado
+    # Agrupamos sumando los totales absolutos por año para calcular la participación global real
+    metricas_por_anio = (df_circ.groupby("Año")
+                         .agg({
+                             "Votos_Validos": "sum", 
+                             "Votos_Emitidos": "sum", 
+                             "Padron": "sum"
+                         })
+                         .reset_index())
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("🗳️ Total de votos válidos", f"{total_validos:,}")
-    c2.metric("👥 Participación promedio", f"{part_prom:,.1f} %")
-    c3.metric("🏛️ Total de curules", f"{total_curules:,}")
+    # Generamos columnas dinámicas en Streamlit según la cantidad de años seleccionados
+    columnas_anios = st.columns(len(anios_sel) if anios_sel else 1)
+    
+    # Diccionario temporal para guardar los datos listos para las gráficas inferiores
+    datos_graficas = []
+    
+    for i, anio in enumerate(sorted(anios_sel)):
+        datos_anio = metricas_por_anio[metricas_por_anio["Año"] == anio]
+        if not datos_anio.empty:
+            v_val_anio = int(datos_anio["Votos_Validos"].values[0])
+            v_emit_anio = float(datos_anio["Votos_Emitidos"].values[0])
+            padron_anio = float(datos_anio["Padron"].values[0])
+            
+            # Cálculo de la Participación Global Real: (Suma Votos Emitidos / Suma Padrón) * 100
+            if padron_anio > 0:
+                part_global = (v_emit_anio / padron_anio) * 100
+            else:
+                part_global = 0.0
+            
+            # Guardamos para el bloque de gráficas
+            datos_graficas.append({
+                "Año": anio,
+                "Votos Válidos": v_val_anio,
+                "Participación (%)": round(part_global, 1)
+            })
+            
+            with columnas_anios[i]:
+                st.markdown(f"### **Proceso {anio}**")
+                st.metric("🗳️ Votos válidos", f"{v_val_anio:,}")
+                st.metric("👥 Participación global", f"{part_global:,.1f} %")
+                st.metric("🏛️ Curules legislativas", f"{total_curules_fijas}")
+                st.markdown("---")
 
-    st.markdown("---")
-    st.subheader("Participación ciudadana (%) por circuito")
-
-    # Ordenamos circuitos numéricamente para una lectura limpia del eje
-    datos_part = df_circ.sort_values("Circuito_ord")
-    fig_part = px.bar(
-        datos_part,
-        x="Circuito",
-        y="Participacion",
-        color="Año",
-        barmode="group",
-        labels={"Participacion": "Participación (%)", "Circuito": "Circuito electoral"},
-        category_orders={"Circuito": datos_part["Circuito"].tolist()},
-        color_discrete_sequence=px.colors.qualitative.Set2,
-    )
-    fig_part.update_layout(
-        xaxis_tickangle=-45,
-        legend_title_text="Año",
-        margin=dict(t=30, b=10),
-        height=480,
-    )
-    fig_part.update_yaxes(range=[0, 100])
-    st.plotly_chart(fig_part, use_container_width=True)
-    st.caption("La participación es un dato a nivel de circuito; se muestra una vez por circuito y año.")
+    st.subheader("Análisis Comparativo por Evento Electoral")
+    
+    if datos_graficas:
+        # Convertimos la lista consolidada de métricas en un DataFrame para Plotly
+        df_comparativo = pd.DataFrame(datos_graficas)
+        # Aseguramos que el año sea tratado como etiqueta discreta (texto) en el eje X
+        df_comparativo["Año"] = df_comparativo["Año"].astype(str)
+        
+        # Convertimos los años seleccionados en el filtro a texto para emparejar con el eje X
+        anios_visibles = [str(a) for a in sorted(anios_sel)]
+        
+        # Creamos 2 columnas principales: una para Votos Válidos y otra para Participación
+        col_votos, col_participacion = st.columns(2)
+        
+        # --- GRÁFICA 1: VOTOS VÁLIDOS (Color Verde) ---
+        with col_votos:
+            fig_votos = px.bar(
+                df_comparativo,
+                x="Año",
+                y="Votos Válidos",
+                text="Votos Válidos",
+                title="Evolución de Votos Válidos (Absolutos)",
+                color_discrete_sequence=["#2CA02C"], # Verde institucional
+                labels={"Votos Válidos": "Cantidad de Votos", "Año": "Proceso Electoral"},
+                category_orders={"Año": ["2014", "2019", "2024"]} # Mantiene la consistencia cronológica
+            )
+            fig_votos.update_traces(
+                texttemplate='%{text:,}', 
+                textposition="outside"
+            )
+            fig_votos.update_layout(
+                height=400,
+                margin=dict(t=50, b=20, l=20, r=20),
+                yaxis=dict(title=None),
+                xaxis=dict(
+                    type='category',
+                    tickmode='array',
+                    tickvals=anios_visibles # Muestra dinámicamente solo los años filtrados
+                )
+            )
+            st.plotly_chart(fig_votos, use_container_width=True)
+            
+        # --- GRÁFICA 2: PARTICIPACIÓN GLOBAL (Color Naranja) ---
+        with col_participacion:
+            fig_part = px.bar(
+                df_comparativo,
+                x="Año",
+                y="Participación (%)",
+                text="Participación (%)",
+                title="Porcentaje de Participación Global",
+                color_discrete_sequence=["#FF7F0E"], # Naranja institucional
+                labels={"Participación (%)": "Porcentaje (%)", "Año": "Proceso Electoral"},
+                category_orders={"Año": ["2014", "2019", "2024"]} # Mantiene la consistencia cronológica
+            )
+            fig_part.update_traces(
+                texttemplate='%{text:.1f}%', 
+                textposition="outside"
+            )
+            fig_part.update_layout(
+                height=400,
+                margin=dict(t=50, b=20, l=20, r=20),
+                yaxis=dict(title=None, range=[0, 100]), # Límite del 0 al 100%
+                xaxis=dict(
+                    type='category',
+                    tickmode='array',
+                    tickvals=anios_visibles # Muestra dinámicamente solo los años filtrados
+                )
+            )
+            st.plotly_chart(fig_part, use_container_width=True)
+            
+        st.caption("Nota metodológica: La gráfica de la izquierda (verde) expresa el volumen total de votos válidos "
+                   "depositados en las urnas por año. La gráfica de la derecha (naranja) ilustra el rendimiento porcentual exacto "
+                   "del electorado calculado de manera global sobre la base del padrón consolidado.")
 
 # ===========================================================================
 # TAB 2 — EVOLUCIÓN DEL BALANCE DE PODER
